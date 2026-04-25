@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pavlov Defuse Sim</title>
+    <style>
+        body { background-color: #000; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; font-family: Arial, sans-serif; font-weight: bold; overflow: hidden; }
+        
+        .main-unit { display: flex; flex-direction: column; align-items: center; }
+
+        /* The Screen: Top, Separated, with correct borders */
+        .screen-unit { margin-bottom: 5px; margin-left: -5px; } /* 5px is approx 0.5cm on most screens */
+        .screen-frame { background-color: #444; border: 2px solid #000; padding: 2px; width: 290px; height: 110px; }
+        .screen { background-color: #cbb965; border: 2px solid #333; height: 100%; position: relative; color: #000; }
+        
+        #timer { position: absolute; right: 10px; top: 30px; font-size: 50px; }
+        #target-digit { position: absolute; top: 5px; left: 10px; font-size: 45px; }
+        #typed-numbers { position: absolute; bottom: 5px; left: 10px; font-size: 24px; }
+
+        /* The Keypad: Separate Module with dark buttons */
+        .keypad-module { background-color: #1a1a1a; border: 12px solid #333; padding: 20px; border-radius: 8px; width: 280px; box-shadow: 0 10px 20px rgba(0,0,0,0.8); }
+        .keypad { display: grid; grid-template-columns: repeat(3, 80px); gap: 10px; justify-content: center; }
+        .btn { font-size: 30px; color: #fff; background-color: #444; border: none; border-radius: 8px; width: 80px; height: 60px; cursor: pointer; box-shadow: 0 5px #222; font-family: inherit; font-weight: inherit; transition: all 0.1s; }
+        .btn:active { box-shadow: 0 2px #222; transform: translateY(3px); }
+
+        /* Full Screen Explosion Overlay */
+        #explosion-overlay { display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background-color: red; color: white; font-size: 80px; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; text-shadow: 0 5px 10px #000; }
+    </style>
+</head>
+<body>
+    <div id="explosion-overlay"><div>BOOM!</div></div>
+
+    <div class="main-unit">
+        <div class="screen-unit">
+            <div class="screen-frame">
+                <div class="screen">
+                    <div id="target-digit">?</div>
+                    <div id="timer">01:00</div>
+                    <div id="typed-numbers"></div>
+                </div>
+            </div>
+        </div>
+        <div class="keypad-module">
+            <div class="keypad" id="keypad"></div>
+        </div>
+    </div>
+
+    <script>
+        // --- AUDIO ENGINE ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playTone(freq, type, duration, volume = 0.1) {
+            if (audioCtx.state === 'suspended') return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + duration);
+        }
+
+        // --- GAME LOGIC ---
+        let sequence = [], currentStep = 0, time = 60, active = true, defused = false;
+        
+        function generateNewSequence() {
+            sequence = Array.from({length:8}, () => Math.floor(Math.random() * 10));
+            currentStep = 0;
+            document.getElementById('typed-numbers').innerText = "";
+            document.getElementById('target-digit').innerText = sequence[currentStep];
+        }
+
+        const keypad = document.getElementById('keypad');
+        [1,2,3,4,5,6,7,8,9, '*', 0, '#'].forEach(val => {
+            const btn = document.createElement('button');
+            btn.className = 'btn'; btn.innerText = val;
+            btn.onclick = () => {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                if (defused || time <= 0) return;
+
+                if (val === '*') { playTone(300, 'square', 0.1); }
+                else if (val === '#') { playTone(300, 'square', 0.1); }
+                else pressDigit(val);
+            };
+            keypad.appendChild(btn);
+        });
+
+        function pressDigit(num) {
+            if (num === sequence[currentStep]) {
+                // Correct Digit Beep
+                playTone(600, 'square', 0.08);
+                document.getElementById('typed-numbers').innerText += num;
+                if (++currentStep === sequence.length) {
+                    // Success Melodic Beep
+                    [800, 900, 1000].forEach((f, i) => setTimeout(() => playTone(f, 'square', 0.2, 0.15), i*180));
+                    document.getElementById('target-digit').innerText = "OK";
+                    active = false; defused = true;
+                } else {
+                    document.getElementById('target-digit').innerText = sequence[currentStep];
+                }
+            } else {
+                // Failure Low-Pitch Beep Reset
+                playTone(200, 'square', 0.1, 0.2); setTimeout(() => playTone(200, 'square', 0.1, 0.2), 150);
+                generateNewSequence(); // Reset penalty
+            }
+        }
+
+        function triggerExplosion() {
+            active = false;
+            playTone(80, 'sawtooth', 2.0, 0.4); // Explosion Sound
+            document.getElementById('explosion-overlay').style.display = "flex";
+        }
+
+        // --- TIMER LOOP ---
+        const timerInterval = setInterval(() => {
+            if (!active) return;
+            if (time > 0) {
+                time--;
+                // Short Tick sound
+                playTone(100, 'sawtooth', 0.04, 0.05);
+                document.getElementById('timer').innerText = "00:" + (time < 10 ? "0" : "") + time;
+            } else {
+                clearInterval(timerInterval);
+                triggerExplosion();
+            }
+        }, 1000);
+
+        // --- INITIALIZATION DELAY ---
+        setTimeout(generateNewSequence, 50); // Generates sequence immediately on load
+    </script>
+</body>
+</html>
